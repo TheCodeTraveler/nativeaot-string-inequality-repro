@@ -1,0 +1,78 @@
+name: repro
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bug:
+    name: bug, NativeAOT (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Publish
+        run: dotnet publish -p:PublishAot=true -o out/bug | tee publish.log
+      - name: The only trim and AOT warnings are for AsQueryable
+        run: |
+          if grep -E 'warning IL[0-9]+' publish.log | grep -v 'AsQueryable'; then exit 1; fi
+      - name: "!= gives the wrong result"
+        run: |
+          ./out/bug/repro | tr -d '\r' | tee run.log
+          grep -Fx 'expression: Method = null, result = True' run.log
+          grep -Fx 'queryable:  ada,bob' run.log
+
+  control:
+    name: control, CoreCLR (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "!= is right"
+        run: |
+          dotnet run -c Release | tr -d '\r' | tee run.log
+          grep -Fx 'expression: Method = Boolean op_Inequality(System.String, System.String), result = False' run.log
+          grep -Fx 'queryable:  bob' run.log
+
+  workaround:
+    name: workaround, NativeAOT (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "!= is right with DynamicDependency"
+        run: |
+          dotnet publish -p:PublishAot=true -p:Workaround=true -o out/workaround
+          ./out/workaround/repro | tr -d '\r' | tee run.log
+          grep -Fx 'expression: Method = Boolean op_Inequality(System.String, System.String), result = False' run.log
+          grep -Fx 'queryable:  bob' run.log
